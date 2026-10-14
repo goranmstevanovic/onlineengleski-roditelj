@@ -1,3 +1,4 @@
+<?php require_once __DIR__ . '/../config/require_login.php'; // samo prijavljeni korisnici (stari test, ispisivao $_GET bez zastite) ?>
 <html>
 <head>
 <script src="jquery-1.11.1.min.js"></script>

@@ -7,6 +7,9 @@
  * Prava: Admin i Sekretar rade sa svima; profesor (Customer) samo sa polaznicima svojih grupa
  * (grupe.fk_profesor) i sa testom koji mu je dodeljen. Pozivalac prvo pita sme_povezivanje() / sme_test().
  *
+ * Grupa sa vise polaznika: prvi uneti ciljevi se prepisuju ostalima (prenesi_na_grupu), a zatim se menjaju
+ * pojedinacno; test se zakazuje svima u isto vreme, ali svaki polaznik ima svoj red u okr_testovi i svoj rezultat.
+ *
  * Test nije cas: ne ide u kalendar, zaduzenja ni platu. Tekst ciljeva se prepisuje u test kad se otvori,
  * a dok test nije zakljucen uskladjuje se sa ciljevima; posle zakljucivanja se vise ne menja.
  * Neispravan unos baca okr_greska sa porukom za korisnika.
@@ -83,6 +86,22 @@ class okr
         ", [$id]);
     }
 
+    /** Ostali aktivni polaznici iste grupe: id, ime, broj (najveci redni broj ciljeva, 0 = nema), fk_ciljevi (tekuci set). */
+    public function ostali_u_grupi(int $fk_povezivanje): array
+    {
+        return $this->redovi("
+            SELECT p.id, dj.firstname, dj.lastname, c.id AS fk_ciljevi,
+                   (SELECT COALESCE(MAX(s.redni_broj), 0) FROM ciljevi_kursa s WHERE s.fk_povezivanje = p.id) AS broj
+            FROM povezivanje ovaj
+            JOIN povezivanje p ON p.fk_grupa = ovaj.fk_grupa AND p.id <> ovaj.id AND p.status = 1
+            JOIN grupe g ON g.id = p.fk_grupa AND g.status = 1
+            JOIN djaci dj ON dj.id = p.fk_djak AND dj.status = 1
+            LEFT JOIN ciljevi_kursa c ON c.fk_povezivanje = p.id AND c.aktivan = 1
+            WHERE ovaj.id = ?
+            ORDER BY dj.firstname, dj.lastname, p.id
+        ", [$fk_povezivanje]);
+    }
+
     public function postavi_razmak(int $fk_povezivanje, ?int $meseci): void
     {
         $this->u_toku($fk_povezivanje);
@@ -153,6 +172,30 @@ class okr
             }
             return $this->otvori_set($fk_povezivanje, $ciljevi, $user, $fk_preuzeto_iz);
         });
+    }
+
+    /**
+     * Tekuce ciljeve i razmak prepisuje ostalim polaznicima grupe koji jos nemaju ciljeve sa tim rednim brojem;
+     * ko ih vec ima, ne dira se. Kopije su samostalne i menjaju se pojedinacno. Vraca polaznike kojima je upisano.
+     */
+    public function prenesi_na_grupu(int $fk_povezivanje, int $user): array
+    {
+        return $this->transakcija(function () use ($fk_povezivanje, $user) {
+            $p = $this->u_toku($fk_povezivanje, true);
+            $set = $this->aktivan_set($fk_povezivanje);
+            $kome = $set ? self::bez_ciljeva($this->ostali_u_grupi($fk_povezivanje), (int) $set['redni_broj']) : [];
+            foreach ($kome as $o) {
+                $this->otvori_set((int) $o['id'], $set['ciljevi'], $user, null);
+                $this->izvrsi("UPDATE povezivanje SET okr_razmak_meseci = ? WHERE id = ?", [$p['okr_razmak_meseci'], (int) $o['id']]);
+            }
+            return $kome;
+        });
+    }
+
+    /** Iz ostali_u_grupi() izdvaja one koji jos nemaju ciljeve sa rednim brojem $broj. */
+    public static function bez_ciljeva(array $ostali, int $broj): array
+    {
+        return array_values(array_filter($ostali, function ($o) use ($broj) { return (int) $o['broj'] < $broj; }));
     }
 
     /** Tekuci setovi istog polaznika iz drugih grupa (i ranijih clanstava), za preuzimanje. $p = red iz povezivanje(). */
@@ -265,17 +308,64 @@ class okr
         });
     }
 
-    public function pomeri(int $id, string $start, int $trajanje, int $fk_profesor, ?int $fk_ucionica, int $user): void
+    /**
+     * Isti termin i za ostale polaznike grupe koji imaju ciljeve (ko tada vec ima zakazan test, preskace se).
+     * $id = vec zakazan test jednog polaznika. Vraca polaznike koji su ostali bez testa jer nemaju ciljeve.
+     */
+    public function zakazi_i_ostalima(int $id, int $user): array
     {
-        [$start, $kraj] = $this->proveri_termin($start, $trajanje, $fk_profesor, $fk_ucionica);
-        $this->transakcija(function () use ($id, $start, $kraj, $fk_profesor, $fk_ucionica, $user) {
+        return $this->transakcija(function () use ($id, $user) {
             $this->zakazan($id);
-            $this->izvrsi("UPDATE okr_testovi SET start = ?, kraj = ?, fk_profesor = ?, fk_ucionica = ?, izmenio = ?, updated = ? WHERE id = ?",
-                [$start, $kraj, $fk_profesor, $fk_ucionica, $user, self::sada(), $id]);
+            $t = $this->red("SELECT * FROM okr_testovi WHERE id = ?", [$id]);
+            $bez = [];
+            foreach ($this->ostali_u_grupi((int) $t['fk_povezivanje']) as $o) {
+                if (!$o['fk_ciljevi']) {
+                    $bez[] = $o;
+                } elseif (!$this->red("SELECT id FROM okr_testovi WHERE fk_povezivanje = ? AND status = ? AND start = ?", [(int) $o['id'], self::ZAKAZAN, $t['start']])) {
+                    $this->izvrsi("INSERT INTO okr_testovi (fk_povezivanje, fk_ciljevi, start, kraj, fk_profesor, fk_ucionica, status, zakazao, created)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        [(int) $o['id'], (int) $o['fk_ciljevi'], $t['start'], $t['kraj'], $t['fk_profesor'], $t['fk_ucionica'], self::ZAKAZAN, $user, self::sada()]);
+                }
+            }
+            return $bez;
         });
     }
 
-    public function otkazi(int $id, string $razlog, int $user): void
+    /** Zajednicki test grupe: svi neotkazani testovi iste grupe u istom terminu kod istog profesora, ukljucujuci i ovaj. */
+    public function zajednicki(int $id): array
+    {
+        return $this->redovi(self::SQL_TEST . "
+            JOIN okr_testovi ovaj ON ovaj.id = ? AND ovaj.start = t.start AND ovaj.fk_profesor = t.fk_profesor
+            JOIN povezivanje po ON po.id = ovaj.fk_povezivanje AND po.fk_grupa = p.fk_grupa
+            WHERE t.status <> ? ORDER BY dj.firstname, dj.lastname, t.id", [$id, self::OTKAZAN]);
+    }
+
+    /** Id testa, ili id-jevi svih jos zakazanih testova iz zajednickog. */
+    private function za_izmenu(int $id, bool $grupi): array
+    {
+        $this->zakazan($id);
+        $ids = [$id];
+        foreach ($grupi ? $this->zajednicki($id) : [] as $t) {
+            if ((int) $t['id'] !== $id && (int) $t['status'] === self::ZAKAZAN) {
+                $ids[] = (int) $t['id'];
+            }
+        }
+        return $ids;
+    }
+
+    /** $grupi: menja se termin i ostalim polaznicima iz zajednickog testa (isto i za otkazi). */
+    public function pomeri(int $id, string $start, int $trajanje, int $fk_profesor, ?int $fk_ucionica, int $user, bool $grupi = false): void
+    {
+        [$start, $kraj] = $this->proveri_termin($start, $trajanje, $fk_profesor, $fk_ucionica);
+        $this->transakcija(function () use ($id, $start, $kraj, $fk_profesor, $fk_ucionica, $user, $grupi) {
+            foreach ($this->za_izmenu($id, $grupi) as $t) {
+                $this->izvrsi("UPDATE okr_testovi SET start = ?, kraj = ?, fk_profesor = ?, fk_ucionica = ?, izmenio = ?, updated = ? WHERE id = ?",
+                    [$start, $kraj, $fk_profesor, $fk_ucionica, $user, self::sada(), $t]);
+            }
+        });
+    }
+
+    public function otkazi(int $id, string $razlog, int $user, bool $grupi = false): void
     {
         $razlog = self::tekst($razlog);
         if ($razlog === '') {
@@ -284,14 +374,16 @@ class okr
         if (mb_strlen($razlog) > 500) {
             throw new okr_greska('Razlog otkazivanja može imati najviše 500 karaktera.');
         }
-        $this->transakcija(function () use ($id, $razlog, $user) {
-            $this->zakazan($id);
-            $this->izvrsi("UPDATE okr_testovi SET status = ?, razlog_otkazivanja = ?, izmenio = ?, updated = ? WHERE id = ?",
-                [self::OTKAZAN, $razlog, $user, self::sada(), $id]);
+        $this->transakcija(function () use ($id, $razlog, $user, $grupi) {
+            foreach ($this->za_izmenu($id, $grupi) as $t) {
+                $this->izvrsi("UPDATE okr_testovi SET status = ?, razlog_otkazivanja = ?, izmenio = ?, updated = ? WHERE id = ?",
+                    [self::OTKAZAN, $razlog, $user, self::sada(), $t]);
+            }
         });
     }
 
-    /** Casovi i drugi OKR testovi profesora koji se preklapaju sa terminom (upozorenje, ne zabrana): opis, start, kraj. */
+    /** Casovi i drugi OKR testovi profesora koji se preklapaju sa terminom (upozorenje, ne zabrana): opis, start, kraj.
+     *  $osim_testa izuzima taj test i testove iste grupe u istom terminu (zajednicki test). */
     public function zauzece(int $fk_profesor, string $start, string $kraj, ?int $osim_testa = null): array
     {
         // dva upita umesto UNION: grupe i djaci imaju razlicite kolacije
@@ -303,7 +395,9 @@ class okr
         $testovi = $this->redovi("
             SELECT CONCAT('OKR test – ', dj.firstname, ' ', COALESCE(dj.lastname, '')) AS opis, t.start, t.kraj
             FROM okr_testovi t JOIN povezivanje p ON p.id = t.fk_povezivanje JOIN djaci dj ON dj.id = p.fk_djak
-            WHERE t.start < ? AND t.kraj > ? AND t.status = ? AND t.fk_profesor = ? AND t.id <> ?
+            WHERE t.start < ? AND t.kraj > ? AND t.status = ? AND t.fk_profesor = ?
+              AND NOT EXISTS (SELECT 1 FROM okr_testovi o JOIN povezivanje po ON po.id = o.fk_povezivanje
+                              WHERE o.id = ? AND po.fk_grupa = p.fk_grupa AND o.start = t.start)
         ", [$kraj, $start, self::ZAKAZAN, $fk_profesor, (int) $osim_testa]);
         $sve = array_merge($casovi, $testovi);
         usort($sve, function ($a, $b) { return strcmp($a['start'], $b['start']); });

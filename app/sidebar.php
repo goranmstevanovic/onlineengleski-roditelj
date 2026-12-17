@@ -178,10 +178,6 @@ if($sidebar_djak_id > 0 && !empty($_SESSION['user_id'])){
 						<li> <a href="<?php echo $home_url; ?>kartica_djak?<?php echo $dq; ?>"><i class='bx bx-radio-circle'></i>Finasijska kartica</a>
 						</li>
 					</ul>
-					<ul>
-						<li> <a href="<?php echo $home_url; ?>mesecna_zaduzenja?<?php echo $dq; ?>"><i class='bx bx-radio-circle'></i>Zaduženja</a>
-						</li>
-					</ul>
 		<?php
     }
 }

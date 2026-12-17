@@ -134,6 +134,7 @@ include_once "config/core.php";
 											<a class="btn btn-sm btn-outline-primary" target="_blank" href="<?php echo $home_url; ?>dashboard?djak_id=<?php echo $dete['fk_djak']; ?>"><i class="bi bi-task"></i> Zadaci i dokumenti</a>
 											<a class="btn btn-sm btn-outline-primary" target="_blank" href="<?php echo $home_url; ?>kartica_djak?djak_id=<?php echo $dete['fk_djak']; ?>"><i class="bi bi-wallet2"></i> Finansijska kartica</a>
 											<a class="btn btn-sm btn-outline-primary" target="_blank" href="<?php echo $home_url; ?>odrzani_casovi?djak_id=<?php echo $dete['fk_djak']; ?>"><i class="bi bi-calendar-check"></i> Časovi</a>
+											<a class="btn btn-sm btn-outline-primary" target="_blank" href="<?php echo $home_url; ?>okr?djak_id=<?php echo $dete['fk_djak']; ?>"><i class="bi bi-bullseye"></i> OKR</a>
 											<a class="btn btn-sm btn-outline-primary" target="_blank" href="<?php echo $home_url; ?>oceni_profesora?djak_id=<?php echo $dete['fk_djak']; ?>"><i class="bi bi-star"></i> Oceni profesora</a>
 										</div>
 									</div>

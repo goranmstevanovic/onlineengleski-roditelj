@@ -507,6 +507,7 @@ include_once "config/resolve_djak.php";
 
 					<div class="mt-3">
 
+						<?php $okr_dq = 'djak_id=' . (int) $moj_id . '&amp;'; include __DIR__ . '/app/okr_najava.php'; ?>
 						<!-- <h5 class="mb-3"><u>Moji materijali</u></h5> -->
 
 						<!-- TABOVI: Dokumenti / Video / Kviz - naslovi se vide na hover preko title atributa -->

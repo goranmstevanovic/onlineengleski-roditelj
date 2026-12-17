@@ -158,6 +158,13 @@ if($sidebar_djak_id > 0 && !empty($_SESSION['user_id'])){
 					</ul>
 				</li>
 				<li>
+					<a href="<?php echo $home_url; ?>okr?<?php echo $dq; ?>">
+						<div class="parent-icon"><i class='bx bx-target-lock'></i>
+						</div>
+						<div class="menu-title">OKR</div>
+					</a>
+				</li>
+				<li>
 					<a href="<?php echo $home_url; ?>oceni_profesora?<?php echo $dq; ?>">
 						<div class="parent-icon"><i class='bx bx-star'></i>
 						</div>

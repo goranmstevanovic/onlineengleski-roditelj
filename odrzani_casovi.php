@@ -428,7 +428,7 @@ while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
 
 				let id = this.dataset.id;
 
-				fetch('get_cas_detalji.php?id=' + id)
+				fetch('get_cas_detalji.php?djak_id=<?= (int) $moj_id ?>&id=' + id)
 					.then(res => res.text())
 					.then(data => {
 
